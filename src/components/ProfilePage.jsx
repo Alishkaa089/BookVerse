@@ -1,243 +1,555 @@
-import { useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { Camera, Edit2, LogOut, UserPlus } from "lucide-react";
 import SocialFeedPost from "./SocialFeedPost";
+import ReviewForm from "./reviews/ReviewForm";
+import ReviewList from "./reviews/ReviewList";
+import ReviewDetailModal from "./reviews/ReviewDetailModal";
+import { useShelves } from "../context/ShelvesContext.jsx";
+import { useAuth } from "../context/AuthContext.jsx";
+import {
+  updateProfile as updateProfileApi,
+  updateProfilePicture,
+  deleteProfilePicture,
+  getMyReviews,
+} from "../api/users";
+import {
+  createReview,
+  updateReview as updateReviewApi,
+  deleteReview as deleteReviewApi,
+} from "../api/reviews";
 
 export default function ProfilePage({
   user,
-  onUpdateProfile,
   onLogout,
   onSwitchAccount,
   userPosts = [],
-  readingList = [],
-  userBooks = []
+  userBooks = [],
 }) {
+  const { user: authUser, refreshProfile } = useAuth();
+  const baseUser = user || authUser;
+  const { shelves, loading: shelvesLoading } = useShelves();
+  const [profile, setProfile] = useState(baseUser);
+  const [editedUser, setEditedUser] = useState(baseUser);
   const [isEditing, setIsEditing] = useState(false);
-  const [editedUser, setEditedUser] = useState(user);
-  const [activeTab, setActiveTab] = useState("reading-list");
+  const [activeTab, setActiveTab] = useState("shelves");
+  const [profileLoading, setProfileLoading] = useState(true);
+  const [profileError, setProfileError] = useState(null);
+  const [profileMessage, setProfileMessage] = useState(null);
+  const [avatarUploading, setAvatarUploading] = useState(false);
+  const [reviews, setReviews] = useState([]);
+  const [reviewsLoading, setReviewsLoading] = useState(true);
+  const [reviewsError, setReviewsError] = useState(null);
+  const [selectedReview, setSelectedReview] = useState(null);
+  const [editingReview, setEditingReview] = useState(null);
+  const avatarInputRef = useRef(null);
 
-  const handleSave = () => {
-    onUpdateProfile(editedUser);
-    setIsEditing(false);
+  useEffect(() => {
+    setProfile(baseUser);
+    setEditedUser(baseUser);
+  }, [baseUser]);
+
+  const loadProfile = useCallback(async () => {
+    setProfileLoading(true);
+    setProfileError(null);
+    try {
+      const freshProfile = await refreshProfile();
+      setProfile(freshProfile);
+      // firstName və surname-ə görə name-i düzəldirik
+      const fullName = freshProfile.firstName 
+        ? `${freshProfile.firstName}${freshProfile.surname ? ` ${freshProfile.surname}` : ""}`.trim()
+        : freshProfile.name || "";
+      setEditedUser({
+        ...freshProfile,
+        name: fullName,
+      });
+    } catch (err) {
+      setProfileError(err.message || "Profil yüklənmədi");
+    } finally {
+      setProfileLoading(false);
+    }
+  }, [refreshProfile]);
+
+  const loadReviews = useCallback(async () => {
+    setReviewsLoading(true);
+    setReviewsError(null);
+    try {
+      const data = await getMyReviews();
+      setReviews(data);
+    } catch (err) {
+      setReviewsError(err.message || "Review-lar yüklənmədi");
+    } finally {
+      setReviewsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadProfile();
+    loadReviews();
+  }, [loadProfile, loadReviews]);
+
+  const handleProfileSave = async () => {
+    if (!editedUser?.name?.trim()) {
+      setProfileMessage("Ad boş ola bilməz");
+      return;
+    }
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (editedUser.email && !emailRegex.test(editedUser.email)) {
+      setProfileMessage("Email formatı düzgün deyil");
+      return;
+    }
+    try {
+      setProfileMessage(null);
+      // name-i firstName və surname-ə ayırırıq
+      const nameParts = editedUser.name.trim().split(/\s+/);
+      const firstName = nameParts[0] || "";
+      const surname = nameParts.slice(1).join(" ") || "";
+      await updateProfileApi({
+        name: firstName,
+        surname: surname,
+        email: editedUser.email,
+        bio: editedUser.bio,
+      });
+      await loadProfile();
+      setIsEditing(false);
+      setProfileMessage("Profil yeniləndi");
+    } catch (err) {
+      setProfileMessage(err.message || "Profil yenilənmədi");
+    }
   };
 
-  const handleCancel = () => {
-    setEditedUser(user);
-    setIsEditing(false);
+  const handleAvatarChange = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setAvatarUploading(true);
+    try {
+      await updateProfilePicture(file);
+      await loadProfile();
+      setProfileMessage("Profil şəkli yeniləndi");
+    } catch (err) {
+      setProfileMessage(err.message || "Şəkil yüklənmədi");
+    } finally {
+      setAvatarUploading(false);
+    }
   };
 
-  const handleSwitchToWriter = () => {
-    setEditedUser({ ...editedUser, role: "writer" });
+  const handleAvatarReset = async () => {
+    setAvatarUploading(true);
+    try {
+      await deleteProfilePicture();
+      await loadProfile();
+    } catch (err) {
+      setProfileMessage(err.message || "Şəkil silinmədi");
+    } finally {
+      setAvatarUploading(false);
+    }
+  };
+
+  const handleReviewSubmit = async (values) => {
+    if (editingReview) {
+      await updateReviewApi(editingReview.id, values);
+      setEditingReview(null);
+    } else {
+      await createReview(values);
+    }
+    await loadReviews();
+  };
+
+  const handleReviewDelete = async (review) => {
+    await deleteReviewApi(review.id);
+    if (selectedReview?.id === review.id) {
+      setSelectedReview(null);
+    }
+    await loadReviews();
   };
 
   const stats = {
     posts: userPosts.length,
-    followers: 123,
-    following: 456,
+    reviews: reviews.length,
+    shelves: shelves?.length || 0,
   };
 
-  return (
-    <div className="max-w-4xl mx-auto px-4 py-8">
-      {/* Header */}
-      <div className="bg-gray-800 text-white rounded-lg p-6 mb-6 shadow">
-        <div className="flex flex-col md:flex-row gap-6 items-start">
-          {/* Avatar */}
-          <div className="relative">
-            <div className="w-24 h-24 rounded-full bg-purple-600 flex items-center justify-center text-2xl font-bold">
-              {editedUser?.name
-                ? editedUser.name.split(" ").map((n) => n[0]).join("").toUpperCase()
-                : "U"}
+  const tabs = [
+    { id: "shelves", label: `Shelves (${stats.shelves})` },
+    { id: "reviews", label: `Reviews (${stats.reviews})` },
+    { id: "posts", label: `Posts (${stats.posts})` },
+  ];
+  if ((profile || {}).role === "writer") {
+    tabs.unshift({ id: "my-books", label: `My Books (${userBooks.length})` });
+  }
+
+  const renderShelvesTab = () => {
+    if (shelvesLoading) {
+      return (
+        <div className="bg-gray-100 dark:bg-gray-800 p-6 rounded text-gray-700 dark:text-gray-300">
+          Shelflər yüklənir...
+        </div>
+      );
+    }
+    if (!shelves?.length) {
+      return (
+        <div className="bg-gray-100 dark:bg-gray-800 p-6 rounded text-gray-600 dark:text-gray-400 text-center">
+          Hələ Shelf əlavə olunmayıb.
+        </div>
+      );
+    }
+    return (
+      <div className="space-y-4">
+        {shelves.map((shelf) => (
+          <div key={shelf.id} className="bg-gray-100 dark:bg-gray-800 rounded-lg p-4 border border-gray-200 dark:border-gray-700">
+            <div className="flex items-center justify-between mb-2">
+              <div>
+                <h3 className="text-lg font-semibold text-gray-900 dark:text-white">
+                  {shelf.name}
+                </h3>
+                <p className="text-sm text-gray-600 dark:text-gray-400">
+                  {shelf.books?.length || 0} kitab
+                </p>
+              </div>
             </div>
-            {isEditing && (
-              <button className="absolute bottom-0 right-0 bg-purple-600 text-white rounded-full p-2 hover:bg-purple-700">
-                <Camera className="w-4 h-4" />
+                {shelf.books?.length ? (
+              <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                {shelf.books.slice(0, 3).map((book) => (
+                  <div
+                    key={book.id}
+                    className="p-3 rounded bg-white dark:bg-gray-900 text-sm border border-gray-200 dark:border-gray-700"
+                  >
+                    <p className="font-medium text-gray-900 dark:text-white">{book.title}</p>
+                    <p className="text-xs text-gray-600 dark:text-gray-400">{book.author}</p>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-gray-600 dark:text-gray-500">Shelf boşdur</p>
+            )}
+          </div>
+        ))}
+      </div>
+    );
+  };
+
+  const renderReviewsTab = () => (
+    <div className="space-y-4">
+      <ReviewForm
+        initialValues={
+          editingReview
+            ? {
+                bookId: editingReview.book?.id || editingReview.bookId,
+                rating: editingReview.rating,
+                text: editingReview.text,
+              }
+            : undefined
+        }
+        onSubmit={handleReviewSubmit}
+        onCancel={() => setEditingReview(null)}
+      />
+      <ReviewList
+        reviews={reviews}
+        loading={reviewsLoading}
+        error={reviewsError}
+        onSelect={setSelectedReview}
+        onEdit={setEditingReview}
+        onDelete={handleReviewDelete}
+      />
+      <ReviewDetailModal
+        review={selectedReview}
+        onClose={() => setSelectedReview(null)}
+        onEdit={(review) => {
+          setEditingReview(review);
+          setSelectedReview(null);
+        }}
+        onDelete={(review) => handleReviewDelete(review)}
+      />
+    </div>
+  );
+
+  const renderPostsTab = () => (
+    <div className="space-y-4">
+      {userPosts.length === 0 ? (
+        <div className="bg-gray-100 dark:bg-gray-800 p-8 text-center rounded-lg text-gray-600 dark:text-gray-400">
+          Hələ paylaşım yoxdur.
+        </div>
+      ) : (
+        userPosts.map((post) => <SocialFeedPost key={post.id} post={post} />)
+      )}
+    </div>
+  );
+
+  const renderMyBooksTab = () => (
+    <div className="space-y-4">
+      {userBooks.length === 0 ? (
+        <div className="bg-gray-100 dark:bg-gray-800 p-8 text-center rounded-lg text-gray-600 dark:text-gray-400">
+          Hələ kitab dərc etməmisən.
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+          {userBooks.map((book) => (
+            <div key={book.id} className="bg-white dark:bg-gray-800 rounded-lg overflow-hidden border border-gray-200 dark:border-gray-700">
+              <img
+                src={book.coverImage}
+                alt={book.title}
+                className="w-full h-40 object-cover"
+              />
+              <div className="p-3">
+                <h3 className="text-sm font-medium text-gray-900 dark:text-white">{book.title}</h3>
+                <p className="text-xs text-gray-600 dark:text-gray-400">{book.genre}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="max-w-5xl mx-auto px-4 py-8">
+      <input
+        ref={avatarInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={handleAvatarChange}
+      />
+      <div className="bg-white dark:bg-gray-800 text-gray-900 dark:text-white rounded-lg p-6 mb-6 shadow border border-gray-200 dark:border-gray-700">
+        <div className="flex flex-col md:flex-row gap-6 items-start">
+          <div className="relative">
+            {profile?.avatarUrl ? (
+              <img
+                src={profile.avatarUrl}
+                alt={profile?.name}
+                className="w-24 h-24 rounded-full object-cover"
+              />
+            ) : (
+              <div className="w-24 h-24 rounded-full bg-gray-900 dark:bg-purple-600 flex items-center justify-center text-2xl font-bold text-white">
+                {profile?.name
+                  ? profile.name
+                      .split(" ")
+                      .map((n) => n[0])
+                      .join("")
+                      .toUpperCase()
+                  : "U"}
+              </div>
+            )}
+            <button
+              onClick={() => avatarInputRef.current?.click()}
+              className="absolute -bottom-2 -right-2 bg-gray-900 dark:bg-purple-600 text-white rounded-full p-2 hover:bg-gray-800 dark:hover:bg-purple-700"
+              disabled={avatarUploading}
+            >
+              <Camera className="w-4 h-4" />
+            </button>
+            {profile?.avatarUrl && (
+              <button
+                onClick={handleAvatarReset}
+                className="mt-2 text-xs text-gray-300 underline"
+                disabled={avatarUploading}
+              >
+                Şəkli sil
               </button>
             )}
           </div>
 
-          {/* Info */}
           <div className="flex-1 space-y-4">
-            {isEditing ? (
+            {profileLoading ? (
+              <p className="text-gray-400">Profil yüklənir...</p>
+            ) : isEditing ? (
               <>
                 <div className="space-y-2">
-                  <label htmlFor="name" className="block text-sm font-medium">Name</label>
+                  <label className="text-sm text-gray-400">Ad</label>
                   <input
-                    id="name"
-                    className="w-full p-2 rounded bg-gray-700 text-white"
+                    className="w-full p-2 rounded bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white border border-gray-300 dark:border-gray-600"
                     value={editedUser?.name || ""}
-                    onChange={(e) => setEditedUser({ ...editedUser, name: e.target.value })}
+                    onChange={(e) =>
+                      setEditedUser({ ...editedUser, name: e.target.value })
+                    }
                   />
                 </div>
                 <div className="space-y-2">
-                  <label htmlFor="email" className="block text-sm font-medium">Email</label>
+                  <label className="text-sm text-gray-400">Email</label>
                   <input
-                    id="email"
+                    className="w-full p-2 rounded bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white border border-gray-300 dark:border-gray-600"
                     type="email"
-                    className="w-full p-2 rounded bg-gray-700 text-white"
                     value={editedUser?.email || ""}
-                    onChange={(e) => setEditedUser({ ...editedUser, email: e.target.value })}
+                    onChange={(e) =>
+                      setEditedUser({ ...editedUser, email: e.target.value })
+                    }
                   />
                 </div>
                 <div className="space-y-2">
-                  <label htmlFor="bio" className="block text-sm font-medium">Bio</label>
+                  <label className="text-sm text-gray-400">Bio</label>
                   <textarea
-                    id="bio"
                     rows={3}
-                    className="w-full p-2 rounded bg-gray-700 text-white"
+                    className="w-full p-2 rounded bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white border border-gray-300 dark:border-gray-600"
                     value={editedUser?.bio || ""}
-                    onChange={(e) => setEditedUser({ ...editedUser, bio: e.target.value })}
+                    onChange={(e) =>
+                      setEditedUser({ ...editedUser, bio: e.target.value })
+                    }
                   />
                 </div>
-                {editedUser?.role === "reader" && (
-                  <button
-                    onClick={handleSwitchToWriter}
-                    className="px-4 py-2 rounded-full border border-purple-600 text-purple-600 hover:bg-purple-600 hover:text-white"
-                  >
-                    Switch to Writer Account
-                  </button>
-                )}
+                {/* Writer/Reader ol butonu */}
+                <div className="mt-4">
+                  {editedUser?.role !== "writer" ? (
+                    <button
+                      onClick={async () => {
+                        try {
+                          const nameParts = editedUser?.name?.trim().split(/\s+/) || [];
+                          const firstName = nameParts[0] || "";
+                          const surname = nameParts.slice(1).join(" ") || "";
+                          await updateProfileApi({
+                            name: firstName,
+                            surname: surname,
+                            email: editedUser.email,
+                            bio: editedUser.bio,
+                            role: "writer",
+                          });
+                          await loadProfile();
+                          setProfileMessage("Writer hesabına keçdiniz!");
+                        } catch (err) {
+                          setProfileMessage(err.message || "Xəta baş verdi");
+                        }
+                      }}
+                      className="px-4 py-2 rounded-full bg-green-600 hover:bg-green-700 text-white font-medium"
+                    >
+                      ✍️ Writer ol
+                    </button>
+                  ) : (
+                    <button
+                      onClick={async () => {
+                        try {
+                          const nameParts = editedUser?.name?.trim().split(/\s+/) || [];
+                          const firstName = nameParts[0] || "";
+                          const surname = nameParts.slice(1).join(" ") || "";
+                          await updateProfileApi({
+                            name: firstName,
+                            surname: surname,
+                            email: editedUser.email,
+                            bio: editedUser.bio,
+                            role: "reader",
+                          });
+                          await loadProfile();
+                          setProfileMessage("Reader hesabına qayıtdınız!");
+                        } catch (err) {
+                          setProfileMessage(err.message || "Xəta baş verdi");
+                        }
+                      }}
+                      className="px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white font-medium"
+                    >
+                      📚 Reader ol
+                    </button>
+                  )}
+                </div>
               </>
             ) : (
               <>
-                <div>
-                  <div className="flex items-center gap-2 mb-2">
-                    <h1 className="text-2xl">{user?.name || "User"}</h1>
-                    <span className="px-3 py-1 rounded-full bg-gray-700 text-sm">
-                      {user?.role === "writer" ? "✍️ Writer" : "📚 Reader"}
-                    </span>
+                <div className="flex items-center gap-2">
+                  <h1 className="text-2xl font-semibold text-gray-900 dark:text-white">
+                    {profile?.name || "User"}
+                  </h1>
+                  <span className="px-3 py-1 rounded-full bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-white text-sm">
+                    {profile?.role === "writer" ? "✍️ Writer" : "📚 Reader"}
+                  </span>
+                </div>
+                {profile?.bio && (
+                  <p className="text-gray-300 text-sm">{profile.bio}</p>
+                )}
+                <div className="flex gap-6 mt-4 text-center">
+                  <div>
+                    <div className="text-xl">{stats.posts}</div>
+                    <div className="text-sm text-gray-400">Posts</div>
                   </div>
-                  <div className="flex gap-6 mt-4">
-                    <div className="text-center">
-                      <div className="text-xl">{stats.posts}</div>
-                      <div className="text-sm text-gray-400">Posts</div>
-                    </div>
-                    <div className="text-center">
-                      <div className="text-xl">{stats.followers}</div>
-                      <div className="text-sm text-gray-400">Followers</div>
-                    </div>
-                    <div className="text-center">
-                      <div className="text-xl">{stats.following}</div>
-                      <div className="text-sm text-gray-400">Following</div>
-                    </div>
+                  <div>
+                    <div className="text-xl">{stats.reviews}</div>
+                    <div className="text-sm text-gray-400">Reviews</div>
+                  </div>
+                  <div>
+                    <div className="text-xl">{stats.shelves}</div>
+                    <div className="text-sm text-gray-400">Shelves</div>
                   </div>
                 </div>
-                {user?.bio && <p className="text-gray-200">{user.bio}</p>}
               </>
             )}
           </div>
 
-          {/* Actions */}
           <div className="flex flex-col gap-2 w-full md:w-auto">
             {isEditing ? (
               <>
-                <button onClick={handleSave} className="px-4 py-2 rounded-full bg-purple-600 hover:bg-purple-700 text-white">
-                  Save Changes
+                <button
+                  onClick={handleProfileSave}
+                  className="px-4 py-2 rounded-full bg-gray-900 dark:bg-purple-600 hover:bg-gray-800 dark:hover:bg-purple-700 text-white"
+                >
+                  Yadda saxla
                 </button>
-                <button onClick={handleCancel} className="px-4 py-2 rounded-full border border-gray-600 text-gray-300 hover:bg-gray-700">
-                  Cancel
+                <button
+                  onClick={() => {
+                    setIsEditing(false);
+                    setEditedUser(profile);
+                  }}
+                  className="px-4 py-2 rounded-full border border-gray-600 text-gray-300 hover:bg-gray-700"
+                >
+                  Ləğv et
                 </button>
               </>
             ) : (
               <>
-                <button onClick={() => setIsEditing(true)} className="px-4 py-2 rounded-full bg-purple-600 hover:bg-purple-700 text-white flex items-center gap-2">
+                <button
+                  onClick={() => setIsEditing(true)}
+                  className="px-4 py-2 rounded-full bg-purple-600 hover:bg-purple-700 flex items-center gap-2"
+                >
                   <Edit2 className="w-4 h-4" />
-                  Edit Profile
+                  Profili redaktə et
                 </button>
-                <button onClick={onSwitchAccount} className="px-4 py-2 rounded-full border border-gray-600 text-gray-300 hover:bg-gray-700 flex items-center gap-2">
+                <button
+                  onClick={onSwitchAccount}
+                  className="px-4 py-2 rounded-full border border-gray-600 text-gray-300 hover:bg-gray-700 flex items-center gap-2"
+                >
                   <UserPlus className="w-4 h-4" />
-                  Switch Account
+                  Hesabı dəyiş
                 </button>
-                <button onClick={onLogout} className="px-4 py-2 rounded-full border border-gray-600 text-gray-300 hover:bg-gray-700 flex items-center gap-2">
+                <button
+                  onClick={onLogout}
+                  className="px-4 py-2 rounded-full border border-gray-600 text-gray-300 hover:bg-gray-700 flex items-center gap-2"
+                >
                   <LogOut className="w-4 h-4" />
-                  Log Out
+                  Çıxış
                 </button>
               </>
             )}
           </div>
         </div>
+        {profileError && (
+          <div className="mt-4 text-sm text-red-300 bg-red-900/30 p-3 rounded">
+            {profileError}
+          </div>
+        )}
+        {profileMessage && (
+          <div className="mt-4 text-sm text-green-300 bg-green-900/30 p-3 rounded">
+            {profileMessage}
+          </div>
+        )}
       </div>
 
-      {/* Tabs */}
       <div className="space-y-6">
-        <div className="flex gap-2">
-          {user?.role === "writer" && (
+        <div className="flex gap-2 flex-wrap">
+          {tabs.map((tab) => (
             <button
-              onClick={() => setActiveTab("my-books")}
-              className={`px-4 py-2 rounded-full ${activeTab === "my-books" ? "bg-purple-600 text-white" : "bg-gray-700 text-white"}`}
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              className={`px-4 py-2 rounded-full ${
+                activeTab === tab.id ? "bg-gray-900 dark:bg-purple-600 text-white" : "bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-white"
+              }`}
             >
-              My Books ({userBooks.length})
+              {tab.label}
             </button>
-          )}
-          <button
-            onClick={() => setActiveTab("reading-list")}
-            className={`px-4 py-2 rounded-full ${activeTab === "reading-list" ? "bg-purple-600 text-white" : "bg-gray-700 text-white"}`}
-          >
-            Reading List ({readingList.length})
-          </button>
-          <button
-            onClick={() => setActiveTab("posts")}
-            className={`px-4 py-2 rounded-full ${activeTab === "posts" ? "bg-purple-600 text-white" : "bg-gray-700 text-white"}`}
-          >
-            Posts ({userPosts.length})
-          </button>
+          ))}
         </div>
 
-        {/* My Books */}
-        {activeTab === "my-books" && user?.role === "writer" && (
-          <div className="space-y-4">
-            {userBooks.length === 0 ? (
-              <div className="bg-gray-800 p-8 text-center rounded-lg">
-                <p className="text-gray-400">You haven't published any books yet.</p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-6">
-                {userBooks.map((book) => (
-                  <div key={book.id} className="group cursor-pointer">
-                    <div className="aspect-[2/3] bg-gray-700 rounded-lg overflow-hidden mb-2 shadow-md hover:shadow-lg">
-                      <img src={book.coverImage} alt={book.title} className="w-full h-full object-cover" />
-                    </div>
-                    <h3 className="font-medium text-sm">{book.title}</h3>
-                    <p className="text-xs text-gray-400">{book.genre}</p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Reading List */}
-        {activeTab === "reading-list" && (
-          <div className="space-y-4">
-            {readingList.length === 0 ? (
-              <div className="bg-gray-800 p-8 text-center rounded-lg">
-                <p className="text-gray-400">Your reading list is empty.</p>
-              </div>
-            ) : (
-              readingList.map((book) => (
-                <div key={book.id} className="bg-gray-800 p-4 rounded-lg flex gap-4">
-                  <img src={book.coverImage} alt={book.title} className="w-20 h-28 object-cover rounded-lg" />
-                  <div>
-                    <h3 className="font-medium text-white">{book.title}</h3>
-                    <p className="text-sm text-gray-400">{book.author}</p>
-                    <p className="text-sm text-gray-400 mt-2 line-clamp-2">{book.description}</p>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        )}
-
-        {/* Posts */}
-        {activeTab === "posts" && (
-          <div className="space-y-4">
-            {userPosts.length === 0 ? (
-              <div className="bg-gray-800 p-8 text-center rounded-lg">
-                <p className="text-gray-400">You haven't shared any posts yet.</p>
-              </div>
-            ) : (
-              userPosts.map((post) => <SocialFeedPost key={post.id} post={post} />)
-            )}
-          </div>
-        )}
+        {activeTab === "shelves" && renderShelvesTab()}
+        {activeTab === "reviews" && renderReviewsTab()}
+        {activeTab === "posts" && renderPostsTab()}
+        {activeTab === "my-books" && renderMyBooksTab()}
       </div>
     </div>
   );

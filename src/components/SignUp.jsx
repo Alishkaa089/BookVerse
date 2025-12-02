@@ -1,15 +1,20 @@
 import { useState } from "react";
+import { useAuth } from "../context/AuthContext.jsx";
 
-export default function SignUpPage({ onSignUp, onSwitchToSignIn }) {
+export default function SignUpPage({ onSwitchToSignIn }) {
   const [name, setName] = useState("");
   const [surname, setSurname] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const { register } = useAuth();
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
+    setSuccess("");
 
     const nameRegex = /^[A-Za-zƏəÖöÜüĞğÇçİı\s]+$/;
 
@@ -28,7 +33,19 @@ export default function SignUpPage({ onSignUp, onSwitchToSignIn }) {
       return;
     }
 
-    onSignUp({ name, surname, email, password, role: "reader" });
+    setIsSubmitting(true);
+    try {
+      await register({ name, surname, email, password, role: "reader" });
+      setSuccess("Account created! Please check your inbox to confirm and sign in.");
+      setName("");
+      setSurname("");
+      setEmail("");
+      setPassword("");
+    } catch (err) {
+      setError(err.message || "Failed to create account. Please try again.");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -97,9 +114,14 @@ export default function SignUpPage({ onSignUp, onSwitchToSignIn }) {
           </div>
 
           {error && <div className="text-sm text-red-400 bg-red-900/30 p-3 rounded-lg">{error}</div>}
+          {success && <div className="text-sm text-green-400 bg-green-900/20 p-3 rounded-lg">{success}</div>}
 
-          <button type="submit" className="w-full bg-purple-600 hover:bg-purple-700 py-2 rounded-full font-semibold">
-            Create Account
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="w-full bg-purple-600 hover:bg-purple-700 py-2 rounded-full font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {isSubmitting ? "Creating account..." : "Create Account"}
           </button>
         </form>
 

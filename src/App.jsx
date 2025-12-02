@@ -1,5 +1,10 @@
-import React, { useState } from "react";
-import { BrowserRouter as Router, Routes, Route, Navigate } from "react-router-dom";
+import React, { useEffect, useState } from "react";
+import {
+  BrowserRouter as Router,
+  Routes,
+  Route,
+  Navigate,
+} from "react-router-dom";
 
 import Navigation from "./components/Navigatin";
 import Sidebar from "./components/Sidebar";
@@ -12,94 +17,139 @@ import LoginPage from "./components/LoginPage";
 import SignUpPage from "./components/SignUp";
 import CreatePostModal from "./components/CreatePostModal";
 import CreateBookModal from "./components/CreateBookModal";
-import mockBooks from "./components/mockBooks";
+import BookDetailModal from "./components/BookDetailModal";
+import { useAuth } from "./context/AuthContext.jsx";
 import "./index.css";
 
 function App() {
-  const [isDarkMode, setIsDarkMode] = useState(false);
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const [showSignUp, setShowSignUp] = useState(false);
+  const {
+    user,
+    isAuthenticated,
+    initializing,
+    logout,
+  } = useAuth();
+
   const [currentUser, setCurrentUser] = useState(null);
+  const [isDarkMode, setIsDarkMode] = useState(false);
+  const [authMode, setAuthMode] = useState("login");
 
-  const [posts, setPosts] = useState([]);
+  const [localPosts, setLocalPosts] = useState([]);
   const [userPosts, setUserPosts] = useState([]);
-
-  const [books, setBooks] = useState(mockBooks);
-
-  const [userBooks, setUserBooks] = useState([]); 
+  const [userBooks, setUserBooks] = useState([]);
 
   const [showCreatePost, setShowCreatePost] = useState(false);
   const [showCreateBook, setShowCreateBook] = useState(false);
+  const [selectedBook, setSelectedBook] = useState(null);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+
+  useEffect(() => {
+    setCurrentUser(user);
+  }, [user]);
+
+  // Dark mode-u HTML elementinə əlavə et ki, Tailwind dark: prefix işləsin
+  useEffect(() => {
+    const htmlElement = document.documentElement;
+    if (isDarkMode) {
+      htmlElement.classList.add('dark');
+    } else {
+      htmlElement.classList.remove('dark');
+    }
+  }, [isDarkMode]);
 
   const handleDarkModeToggle = () => setIsDarkMode((prev) => !prev);
 
-  const handleLogin = (user) => {
-    setCurrentUser(user);
-    setIsLoggedIn(true);
-  };
-
-  const handleSignUp = (userObj) => {
-    const user = {
-      name: `${userObj.name} ${userObj.surname}`,
-      email: userObj.email,
-      role: userObj.role || "reader",
-    };
-    setCurrentUser(user);
-    setShowSignUp(false);
-    setIsLoggedIn(true);
-  };
-
-  const handleLogout = () => {
-    setIsLoggedIn(false);
-    setCurrentUser(null);
-  };
-
   const handleCreatePost = (newPost) => {
-    const postWithUser = { ...newPost, username: currentUser?.name || "Guest" };
-    setPosts((prev) => [postWithUser, ...prev]);
+    const postWithUser = {
+      ...newPost,
+      id: `local-${Date.now()}`,
+      username: currentUser?.name || "You",
+      likes: newPost.likes ?? 0,
+      comments: [],
+      timestamp: "Just now",
+      isLocal: true,
+    };
+    setLocalPosts((prev) => [postWithUser, ...prev]);
     setUserPosts((prev) => [postWithUser, ...prev]);
   };
 
-  const handleCreateBook = (newBook) => {
-    setBooks((prev) => [newBook, ...prev]); // All Books siyahısına əlavə et
-    if (currentUser?.role === "writer") {
-      setUserBooks((prev) => [newBook, ...prev]); // Writer hesabında My Books‑a əlavə et
+  const handleCreateBook = async (newBook) => {
+    try {
+      const { createBook } = await import("./api/books");
+      const bookWithMeta = {
+        ...newBook,
+        id: `book-${Date.now()}`,
+        author: currentUser?.name || "You",
+      };
+      // API-yə əlavə et (həm all books-a düşəcək)
+      await createBook(bookWithMeta);
+      // User books-a da əlavə et
+      setUserBooks((prev) => [bookWithMeta, ...prev]);
+    } catch (err) {
+      console.error("Error creating book:", err);
+      // Fallback: yalnız local state-ə əlavə et
+      const bookWithMeta = {
+        ...newBook,
+        id: `book-${Date.now()}`,
+        author: currentUser?.name || "You",
+      };
+      setUserBooks((prev) => [bookWithMeta, ...prev]);
     }
   };
 
   const handleAddComment = (postId, commentText) => {
     const newComment = {
       id: Date.now().toString(),
-      username: currentUser?.name || "Guest",
+      username: currentUser?.name || "You",
       text: commentText,
       timestamp: "Just now",
     };
-    setPosts((prev) =>
+    setLocalPosts((prev) =>
       prev.map((post) =>
-        post.id === postId ? { ...post, comments: [...post.comments, newComment] } : post
+        post.id === postId
+          ? { ...post, comments: [...post.comments, newComment] }
+          : post
       )
     );
   };
 
   const handleDeleteComment = (postId, commentId) => {
-    setPosts((prev) =>
+    setLocalPosts((prev) =>
       prev.map((post) =>
-        post.id === postId ? { ...post, comments: post.comments.filter((c) => c.id !== commentId) } : post
+        post.id === postId
+          ? {
+              ...post,
+              comments: post.comments.filter((c) => c.id !== commentId),
+            }
+          : post
       )
     );
   };
 
   const handleBookClick = (book) => {
-    alert(`You clicked on ${book.title}`);
+    setSelectedBook(book);
   };
 
-  if (!isLoggedIn) {
+  if (initializing) {
     return (
-      <div className={isDarkMode ? "bg-gray-900 text-white min-h-screen" : "bg-gray-50 text-black min-h-screen"}>
-        {showSignUp ? (
-          <SignUpPage onSignUp={handleSignUp} onSwitchToSignIn={() => setShowSignUp(false)} />
+      <div className="flex items-center justify-center min-h-screen bg-gray-900 text-white">
+        <p>Preparing your library...</p>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <div
+        className={
+          isDarkMode
+            ? "bg-gray-900 text-white min-h-screen"
+            : "min-h-screen"
+        }
+      >
+        {authMode === "signup" ? (
+          <SignUpPage onSwitchToSignIn={() => setAuthMode("login")} />
         ) : (
-          <LoginPage onLogin={handleLogin} onSwitchToSignUp={() => setShowSignUp(true)} />
+          <LoginPage onSwitchToSignUp={() => setAuthMode("signup")} />
         )}
       </div>
     );
@@ -107,41 +157,69 @@ function App() {
 
   return (
     <Router>
-      <div className={isDarkMode ? "bg-gray-900 text-white" : "bg-gray-50 text-black"}>
-        <Navigation isGuest={false} />
+      <div
+        className={
+          isDarkMode ? "bg-gray-900 text-white" : "bg-white text-black min-h-screen"
+        }
+      >
+        <Navigation
+          isGuest={false}
+          onShowLogin={() => setAuthMode("login")}
+          onShowSignUp={() => setAuthMode("signup")}
+          isDarkMode={isDarkMode}
+          onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
+        />
         <Sidebar
           onDarkModeToggle={handleDarkModeToggle}
           isDarkMode={isDarkMode}
           onCreatePost={() => setShowCreatePost(true)}
           onCreateBook={() => setShowCreateBook(true)}
+          isOpen={isSidebarOpen}
+          onClose={() => setIsSidebarOpen(false)}
         />
 
-        <main className="ml-64 pt-16 p-6 min-h-screen">
+        {/* Overlay for mobile sidebar */}
+        {isSidebarOpen && (
+          <div
+            className="fixed inset-0 bg-black/50 z-30 md:hidden"
+            onClick={() => setIsSidebarOpen(false)}
+          />
+        )}
+
+        <main className="ml-0 md:ml-64 pt-16 p-4 md:p-6 min-h-screen transition-all duration-300">
           <Routes>
-            <Route path="/" element={<HomePage books={books} onBookClick={handleBookClick} />} />
+            <Route
+              path="/"
+              element={<HomePage onBookClick={handleBookClick} />}
+            />
             <Route
               path="/social"
               element={
                 <SocialFeedPage
-                  posts={posts}
                   currentUsername={currentUser?.name || "Guest"}
+                  localPosts={localPosts}
                   onAddComment={handleAddComment}
                   onDeleteComment={handleDeleteComment}
                 />
               }
             />
             <Route path="/reading-list" element={<ReadingListPage />} />
-            <Route path="/books" element={<AllBooksPage books={books} onBookClick={handleBookClick} />} />
+            <Route
+              path="/books"
+              element={<AllBooksPage onBookClick={handleBookClick} />}
+            />
             <Route
               path="/profile"
               element={
                 <ProfilePage
                   user={currentUser}
                   onUpdateProfile={(updated) => setCurrentUser(updated)}
-                  onLogout={handleLogout}
-                  onSwitchAccount={() => console.log("Switch account")}
+                  onLogout={logout}
+              onSwitchAccount={() => {
+                logout();
+                setAuthMode("login");
+              }}
                   userPosts={userPosts}
-                  readingList={[]}
                   userBooks={userBooks}
                 />
               }
@@ -151,10 +229,23 @@ function App() {
         </main>
 
         {showCreatePost && (
-          <CreatePostModal onClose={() => setShowCreatePost(false)} onCreate={handleCreatePost} />
+          <CreatePostModal
+            onClose={() => setShowCreatePost(false)}
+            onCreate={handleCreatePost}
+          />
         )}
         {showCreateBook && (
-          <CreateBookModal onClose={() => setShowCreateBook(false)} onCreate={handleCreateBook} />
+          <CreateBookModal
+            onClose={() => setShowCreateBook(false)}
+            onCreate={handleCreateBook}
+          />
+        )}
+        {selectedBook && (
+          <BookDetailModal
+            book={selectedBook}
+            onClose={() => setSelectedBook(null)}
+            isDarkMode={isDarkMode}
+          />
         )}
       </div>
     </Router>
